@@ -2539,7 +2539,7 @@ describe("gateway restart deferral preflight", () => {
     );
   });
 
-  it("logs active task run ids before waiting and when forcing after timeout", async () => {
+  it("logs active task run ids and waits for them without forcing a restart", async () => {
     restartTesting.resetSigusr1State();
     const logReload = { info: vi.fn(), warn: vi.fn() };
     const { requestGatewayRestart } = createReloadHandlersForTest(logReload);
@@ -2574,14 +2574,11 @@ describe("gateway restart deferral preflight", () => {
         ]),
       );
 
-      await vi.advanceTimersByTimeAsync(300_000);
+      await vi.advanceTimersByTimeAsync(600_000);
       await Promise.resolve();
 
-      expect(signalSpy).toHaveBeenCalledTimes(1);
-      expect(consumeGatewaySigusr1RestartIntent()).toEqual({
-        force: true,
-        reason: "config reload forced restart",
-      });
+      expect(signalSpy).not.toHaveBeenCalled();
+      expect(consumeGatewaySigusr1RestartIntent()).toBeNull();
       expect(hoisted.markRestartAbortedMainSessions).not.toHaveBeenCalled();
       expect(logReload.warn.mock.calls).toEqual(
         expect.arrayContaining([
@@ -2591,11 +2588,18 @@ describe("gateway restart deferral preflight", () => {
           [
             "restart blocked by active background task run(s): taskId=task-nightly runId=run-nightly status=running runtime=cron label=nightly sync title=refresh all accounts",
           ],
-          [
-            "restart timeout after 300000ms with 1 background task run(s) still active (taskId=task-nightly runId=run-nightly status=running runtime=cron label=nightly sync title=refresh all accounts); forcing restart",
-          ],
         ]),
       );
+
+      hoisted.activeTaskCount.value = 0;
+      hoisted.activeEmbeddedRunSessionIds.length = 0;
+      hoisted.activeEmbeddedRunSessionKeys.length = 0;
+      hoisted.activeTaskBlockers.length = 0;
+      await vi.advanceTimersByTimeAsync(1_000);
+      await Promise.resolve();
+
+      expect(signalSpy).toHaveBeenCalledTimes(1);
+      expect(consumeGatewaySigusr1RestartIntent()).toBeNull();
     } finally {
       hoisted.activeTaskCount.value = 0;
       vi.useRealTimers();
@@ -2604,7 +2608,7 @@ describe("gateway restart deferral preflight", () => {
     }
   });
 
-  it("uses the default restart deferral timeout when config omits deferralTimeoutMs", async () => {
+  it("does not apply the generic restart timeout to config reloads", async () => {
     restartTesting.resetSigusr1State();
     const { requestGatewayRestart } = createReloadHandlersForTest();
     hoisted.activeTaskCount.value = 1;
@@ -2620,10 +2624,12 @@ describe("gateway restart deferral preflight", () => {
     try {
       requestGatewayRestart(createGatewayRestartPlan(), {});
 
-      await vi.advanceTimersByTimeAsync(299_500);
+      await vi.advanceTimersByTimeAsync(600_000);
       expect(signalSpy).not.toHaveBeenCalled();
 
-      await vi.advanceTimersByTimeAsync(500);
+      hoisted.activeTaskCount.value = 0;
+      hoisted.activeTaskBlockers.length = 0;
+      await vi.advanceTimersByTimeAsync(1_000);
       await Promise.resolve();
       expect(signalSpy).toHaveBeenCalledTimes(1);
     } finally {

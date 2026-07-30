@@ -7,7 +7,6 @@ import type { GatewayRestartIntent } from "../infra/restart-intent.js";
 import {
   deferGatewayRestartUntilIdle,
   type RestartDeferralHandle,
-  resolveGatewayRestartDeferralTimeoutMs,
   setGatewaySigusr1RestartPolicy,
 } from "../infra/restart.js";
 import { runWithGatewayIndependentRootWorkAdmission } from "../process/gateway-work-admission.js";
@@ -454,8 +453,6 @@ class GatewayRestartTransaction {
       let failedEmission: { reason: string; intent?: GatewayRestartIntent } | undefined;
       this.restartDeferral = deferGatewayRestartUntilIdle({
         getPendingCount: () => this.options.getActiveCounts().totalActive,
-        maxWaitMs: resolveGatewayRestartDeferralTimeoutMs(undefined),
-        timeoutIntent: { force: true, reason: "config reload forced restart" },
         reason: restartReason,
         emitHooks: {
           beforeEmit: async () => {
@@ -503,13 +500,6 @@ class GatewayRestartTransaction {
           onStillPending: (_pending, elapsedMs) => {
             params.logReload.warn(
               `restart still deferred after ${elapsedMs}ms with ${this.options.formatDeferredWorkStatus("active")}`,
-            );
-          },
-          onTimeout: (_pending, elapsedMs) => {
-            this.restartPending = false;
-            this.restartDeferral = null;
-            params.logReload.warn(
-              `restart timeout after ${elapsedMs}ms with ${this.options.formatDeferredWorkStatus("still active")}; forcing restart`,
             );
           },
           onCheckError: (err) => {
